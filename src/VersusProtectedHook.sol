@@ -64,12 +64,38 @@ contract VersusProtectedHook is HookInterfaces, GetVariables, Modifiers, Ownable
         amount = _operatorFeeAccrued(poolId, currency);
     }
 
+    function protocolFeeAccrued(PoolId poolId, Currency currency) external view returns (uint256 amount) {
+        amount = _protocolFeeAccrued(poolId, currency);
+    }
+
     function operatorFeesAccrued(PoolId poolId, Currency[] calldata currencies)
         external
         view
         returns (uint256[] memory amounts)
     {
         amounts = _operatorFeesAccrued(poolId, currencies);
+    }
+
+    function protocolFeesAccrued(PoolId poolId, Currency[] calldata currencies)
+        external
+        view
+        returns (uint256[] memory amounts)
+    {
+        amounts = _protocolFeesAccrued(poolId, currencies);
+    }
+
+    // ----- Protocol functions -----
+
+    function claimProtocolFee(PoolId poolId, Currency currency) external onlyProtocol returns (uint256 amount) {
+        amount = _claimProtocolFee(poolId, currency);
+    }
+
+    function claimProtocolFees(PoolId poolId, Currency[] calldata currencies)
+        external
+        onlyProtocol
+        returns (uint256[] memory amounts)
+    {
+        amounts = _claimProtocolFees(poolId, currencies);
     }
 
     // ----- Operator functions -----

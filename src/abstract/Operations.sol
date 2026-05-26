@@ -78,22 +78,44 @@ abstract contract Operations is Utils {
 
     function _takeAndSplit(PoolId poolId, Currency currency0, Currency currency1, uint256 feeAmount) internal {
         (uint256 protocolFee, uint256 operatorFee) = splitHookFeeAmount(feeAmount);
+        if (protocolFee == 0 && operatorFee == 0) return;
+
         Currency feeCurrency = _poolFeeCurrency(poolId, currency0, currency1);
-        IPoolManager manager = _poolManager();
+        uint256 feeCurrencyId = feeCurrency.toId();
+
+        // Take protocol and operator shares into the hook with one PoolManager call.
+        _poolManager().take(feeCurrency, address(this), protocolFee + operatorFee);
 
         if (protocolFee > 0) {
-            // Send to the protocol wallet.
-            manager.take(feeCurrency, protocolWallet, protocolFee);
-            emit ProtocolFeeTaken(poolId, feeCurrency, protocolWallet, protocolFee);
+            uint256 updatedAccrued = protocolFeesAccruedByPool[poolId][feeCurrencyId] + protocolFee;
+            protocolFeesAccruedByPool[poolId][feeCurrencyId] = updatedAccrued;
+            emit ProtocolFeeAccrued(poolId, feeCurrency, protocolFee, updatedAccrued);
         }
         if (operatorFee > 0) {
-            uint256 feeCurrencyId = feeCurrency.toId();
             uint256 updatedAccrued = operatorFeesAccruedByPool[poolId][feeCurrencyId] + operatorFee;
             operatorFeesAccruedByPool[poolId][feeCurrencyId] = updatedAccrued;
-            // Take into this contract.
-            manager.take(feeCurrency, address(this), operatorFee);
             emit OperatorFeeAccrued(poolId, feeCurrency, operatorFee, updatedAccrued);
-        }   
+        }
+    }
+
+    function _claimProtocolFee(PoolId poolId, Currency currency) internal returns (uint256 accrued) {
+        uint256 currencyId = currency.toId();
+        accrued = protocolFeesAccruedByPool[poolId][currencyId];
+        if (accrued == 0) return 0;
+
+        protocolFeesAccruedByPool[poolId][currencyId] = 0;
+        currency.transfer(protocolWallet, accrued);
+
+        emit ProtocolFeesClaimed(poolId, currency, protocolWallet, accrued);
+    }
+
+    function _claimProtocolFees(PoolId poolId, Currency[] calldata currencies) internal returns (uint256[] memory amounts) {
+        uint256 currenciesLength = currencies.length;
+        amounts = new uint256[](currenciesLength);
+
+        for (uint256 i; i < currenciesLength; ++i) {
+            amounts[i] = _claimProtocolFee(poolId, currencies[i]);
+        }
     }
 
     function _claimOperatorFee(PoolId poolId, Currency currency) internal returns (uint256 accrued) {

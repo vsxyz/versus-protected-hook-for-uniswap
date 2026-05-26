@@ -70,6 +70,10 @@ abstract contract Utils is Errors, Events, Variables {
         return operatorFeesAccruedByPool[poolId][currency.toId()];
     }
 
+    function _protocolFeeAccrued(PoolId poolId, Currency currency) internal view returns (uint256) {
+        return protocolFeesAccruedByPool[poolId][currency.toId()];
+    }
+
     function _operatorFeesAccrued(PoolId poolId, Currency[] calldata currencies)
         internal
         view
@@ -80,6 +84,19 @@ abstract contract Utils is Errors, Events, Variables {
 
         for (uint256 i; i < currenciesLength; ++i) {
             amounts[i] = _operatorFeeAccrued(poolId, currencies[i]);
+        }
+    }
+
+    function _protocolFeesAccrued(PoolId poolId, Currency[] calldata currencies)
+        internal
+        view
+        returns (uint256[] memory amounts)
+    {
+        uint256 currenciesLength = currencies.length;
+        amounts = new uint256[](currenciesLength);
+
+        for (uint256 i; i < currenciesLength; ++i) {
+            amounts[i] = _protocolFeeAccrued(poolId, currencies[i]);
         }
     }
 

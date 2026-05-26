@@ -13,8 +13,9 @@ abstract contract Events {
     event ProtocolUpdated(address indexed oldProtocolWallet, address indexed newProtocolWallet);
     event OperatorTransferStarted(address indexed currentOperator, address indexed pendingOperator);
     event OperatorUpdated(address indexed oldOperator, address indexed newOperator);
+    event ProtocolFeeAccrued(PoolId indexed poolId, Currency indexed currency, uint256 feeAmount, uint256 totalAccrued);
     event OperatorFeeAccrued(PoolId indexed poolId, Currency indexed currency, uint256 feeAmount, uint256 totalAccrued);
-    event ProtocolFeeTaken(PoolId indexed poolId, Currency indexed currency, address protocol, uint256 feeAmount);
+    event ProtocolFeesClaimed(PoolId indexed poolId, Currency indexed currency, address protocol, uint256 feeAmount);
     event OperatorFeesClaimed(PoolId indexed poolId, Currency indexed currency, address operator, uint256 feeAmount);
     event AddLiquidityObserved(
         address sender,

@@ -5,6 +5,11 @@ import {Errors} from "./Errors.sol";
 import {Variables} from "./Variables.sol";
 
 abstract contract Modifiers is Errors, Variables {
+    modifier onlyProtocol() {
+        if (msg.sender != protocolWallet) revert Unauthorized();
+        _;
+    }
+
     modifier onlyOperator() {
         if (msg.sender != operatorWallet) revert Unauthorized();
         _;

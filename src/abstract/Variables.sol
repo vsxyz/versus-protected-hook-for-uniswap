@@ -19,6 +19,7 @@ abstract contract Variables {
     mapping(PoolId poolId => Currency feeCurrency) internal poolFeeToken;
     mapping(PoolId poolId => bool isConfigured) internal isPoolFeeCurrencyConfiguredByPool;
     mapping(PoolId poolId => bool isRegistered) internal isPoolRegisteredByPool;
+    mapping(PoolId poolId => mapping(uint256 currencyId => uint256 amount)) internal protocolFeesAccruedByPool;
     mapping(PoolId poolId => mapping(uint256 currencyId => uint256 amount)) internal operatorFeesAccruedByPool;
     struct Pairs {
         Currency currency0;
