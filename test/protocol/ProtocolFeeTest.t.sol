@@ -53,39 +53,42 @@ contract ProtocolFeeTest is BaseTest {
     function test_claimProtocolFees_batch() public {
         _setupProtocolFeeHook();
 
-        (SwapResult memory firstResult, uint256 firstOperatorFee) = _swapExactInFee(true, BASE_SWAP_AMOUNT);
-        uint256 firstProtocolFee = _assertProtocolAccrual(firstResult, firstOperatorFee);
+        // Opposite exact-input swaps accrue protocol fees in different currencies.
+        (SwapResult memory firstResult,) = _swapExactInFee(true, BASE_SWAP_AMOUNT); // fee in currency1
+        uint256 firstHookFee = _feeTokenHookGain(firstResult);
+        (uint256 currency1ProtocolFee,) = feeHook.splitHookFeeAmount(firstHookFee);
 
-        (SwapResult memory secondResult, uint256 secondOperatorFee) = _swapExactInFee(false, BASE_SWAP_AMOUNT);
-        uint256 secondProtocolFee = _assertProtocolAccrual(secondResult, secondOperatorFee);
+        (SwapResult memory secondResult,) = _swapExactInFee(false, BASE_SWAP_AMOUNT); // fee in currency0
+        uint256 secondHookFee = _feeTokenHookGain(secondResult);
+        (uint256 currency0ProtocolFee,) = feeHook.splitHookFeeAmount(secondHookFee);
+
+        assertApproxEqAbs(
+            feeHook.protocolFeeAccrued(key.toId(), currency1),
+            currency1ProtocolFee,
+            TEST_FEE_TOLERANCE,
+            "wrong currency1 protocol accrual"
+        );
+        assertApproxEqAbs(
+            feeHook.protocolFeeAccrued(key.toId(), currency0),
+            currency0ProtocolFee,
+            TEST_FEE_TOLERANCE,
+            "wrong currency0 protocol accrual"
+        );
 
         Currency[] memory currencies = new Currency[](2);
-        currencies[0] = feeToken;
-        currencies[1] = nonFeeToken;
+        currencies[0] = currency0;
+        currencies[1] = currency1;
+        uint256 currency0Before = currency0.balanceOf(admin);
+        uint256 currency1Before = currency1.balanceOf(admin);
 
-        assertApproxEqAbs(
-            feeHook.protocolFeeAccrued(key.toId(), feeToken),
-            firstProtocolFee + secondProtocolFee,
-            TEST_FEE_TOLERANCE,
-            "wrong total protocol accrual"
-        );
-        assertApproxEqAbs(
-            feeHook.operatorFeeAccrued(key.toId(), feeToken),
-            firstOperatorFee + secondOperatorFee,
-            TEST_FEE_TOLERANCE,
-            "wrong total operator accrual"
-        );
-
-        uint256 beforeBalance = feeToken.balanceOf(admin);
         uint256[] memory claimed = _claimProtocolFees(currencies);
 
-        assertApproxEqAbs(
-            claimed[0], firstProtocolFee + secondProtocolFee, TEST_FEE_TOLERANCE, "wrong claimed protocol fee"
-        );
-        assertEq(claimed[1], 0, "non-fee token claimed");
-        assertEq(feeToken.balanceOf(admin) - beforeBalance, claimed[0], "wrong protocol balance");
-        assertEq(feeHook.protocolFeeAccrued(key.toId(), feeToken), 0, "protocol fee should clear");
-        assertEq(feeHook.protocolFeeAccrued(key.toId(), nonFeeToken), 0, "non-fee protocol accrual");
+        assertApproxEqAbs(claimed[0], currency0ProtocolFee, TEST_FEE_TOLERANCE, "wrong currency0 protocol claim");
+        assertApproxEqAbs(claimed[1], currency1ProtocolFee, TEST_FEE_TOLERANCE, "wrong currency1 protocol claim");
+        assertEq(currency0.balanceOf(admin) - currency0Before, claimed[0], "wrong admin currency0 balance");
+        assertEq(currency1.balanceOf(admin) - currency1Before, claimed[1], "wrong admin currency1 balance");
+        assertEq(feeHook.protocolFeeAccrued(key.toId(), currency0), 0, "currency0 protocol fee should clear");
+        assertEq(feeHook.protocolFeeAccrued(key.toId(), currency1), 0, "currency1 protocol fee should clear");
     }
 
     function test_protocolFeesAccrued_batchRead() public {
@@ -207,10 +210,10 @@ contract ProtocolFeeTest is BaseTest {
         basePoolSeedsBalances = true;
         basePoolLiveTick = 0;
 
+        // Placeholders; the fee currency is derived per swap by the swap-fee helpers.
         feeToken = currency0;
         nonFeeToken = currency1;
 
-        userSetPoolFeeCurrency(deployer, key.toId(), feeToken);
         manager.initialize(key, SQRT_PRICE_600);
 
         positionConfig = PositionConfig({poolKey: key, tickLower: TICK_LOWER, tickUpper: TICK_UPPER});

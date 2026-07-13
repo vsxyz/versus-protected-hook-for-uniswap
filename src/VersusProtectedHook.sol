@@ -38,10 +38,6 @@ contract VersusProtectedHook is HookInterfaces, GetVariables, Modifiers, Ownable
 
     // ----- Admin functions -----
 
-    function setPoolFeeCurrency(PoolId poolId, Currency feeCurrency) external onlyOwner {
-        _setPoolFeeCurrency(poolId, feeCurrency);
-    }
-
     function setProtocol(address newProtocolWallet) external onlyOwner {
         _setProtocol(newProtocolWallet);
     }
@@ -52,12 +48,10 @@ contract VersusProtectedHook is HookInterfaces, GetVariables, Modifiers, Ownable
 
     // ----- View functions -----
 
-    function poolFeeCurrency(PoolId poolId) external view returns (Currency feeCurrency, bool isConfigured) {
-        return _poolFeeCurrencyConfig(poolId);
-    }
-
-    function lpFeePipsForSwap(PoolKey calldata key, bool zeroForOne) external view returns (uint24) {
-        return _lpFeePipsForSwap(key.toId(), key.currency0, key.currency1, zeroForOne);
+    /// @notice LP fee (in pips) the hook will apply for a swap of the given type.
+    /// @param exactInput true for an exact-input swap, false for exact-output.
+    function lpFeePipsForSwap(bool exactInput) external view returns (uint24) {
+        return _lpFeePipsForSwap(exactInput);
     }
 
     function operatorFeeAccrued(PoolId poolId, Currency currency) external view returns (uint256 amount) {

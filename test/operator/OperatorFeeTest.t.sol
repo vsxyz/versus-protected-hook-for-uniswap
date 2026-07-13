@@ -19,41 +19,45 @@ contract OperatorFeeTest is BaseTest {
         assertEq(feeHook.operatorFeeAccrued(key.toId(), feeToken), 0, "fee should clear");
     }
     function test_operatorFeesAccrued_batch() public {
-        (SwapResult memory firstResult, uint256 firstFee) = _swapExactInFee(true, BASE_SWAP_AMOUNT);
+        // Exact-input in opposite directions accrues fees in different currencies:
+        // zeroForOne -> fee in currency1 (output); oneForZero -> fee in currency0 (output).
+        (SwapResult memory firstResult, uint256 currency1Fee) = _swapExactInFee(true, BASE_SWAP_AMOUNT);
         console2.log("[OperatorFee: batch accrued first swap]");
-        swapLog(firstResult, firstFee);
-        (SwapResult memory secondResult, uint256 secondFee) = _swapExactInFee(false, BASE_SWAP_AMOUNT);
+        swapLog(firstResult, currency1Fee);
+        (SwapResult memory secondResult, uint256 currency0Fee) = _swapExactInFee(false, BASE_SWAP_AMOUNT);
         console2.log("[OperatorFee: batch accrued second swap]");
-        swapLog(secondResult, secondFee);
+        swapLog(secondResult, currency0Fee);
 
         Currency[] memory currencies = new Currency[](2);
-        currencies[0] = feeToken;
-        currencies[1] = nonFeeToken;
+        currencies[0] = currency0;
+        currencies[1] = currency1;
 
         uint256[] memory amounts = feeHook.operatorFeesAccrued(key.toId(), currencies);
 
         assertEq(amounts.length, 2, "wrong length");
-        assertApproxEqAbs(amounts[0], firstFee + secondFee, TEST_FEE_TOLERANCE, "wrong fee accrual");
-        assertEq(amounts[1], 0, "non-fee token accrued");
+        assertApproxEqAbs(amounts[0], currency0Fee, TEST_FEE_TOLERANCE, "wrong currency0 accrual");
+        assertApproxEqAbs(amounts[1], currency1Fee, TEST_FEE_TOLERANCE, "wrong currency1 accrual");
     }
     function test_claimOperatorFees_batch() public {
-        (SwapResult memory firstResult, uint256 firstFee) = _swapExactInFee(true, BASE_SWAP_AMOUNT);
+        (SwapResult memory firstResult, uint256 currency1Fee) = _swapExactInFee(true, BASE_SWAP_AMOUNT);
         console2.log("[OperatorFee: batch claim first swap]");
-        swapLog(firstResult, firstFee);
-        (SwapResult memory secondResult, uint256 secondFee) = _swapExactInFee(false, BASE_SWAP_AMOUNT);
+        swapLog(firstResult, currency1Fee);
+        (SwapResult memory secondResult, uint256 currency0Fee) = _swapExactInFee(false, BASE_SWAP_AMOUNT);
         console2.log("[OperatorFee: batch claim second swap]");
-        swapLog(secondResult, secondFee);
+        swapLog(secondResult, currency0Fee);
 
-        uint256 beforeBalance = feeToken.balanceOf(operator);
+        uint256 currency0Before = currency0.balanceOf(operator);
+        uint256 currency1Before = currency1.balanceOf(operator);
         Currency[] memory currencies = new Currency[](2);
-        currencies[0] = feeToken;
-        currencies[1] = nonFeeToken;
+        currencies[0] = currency0;
+        currencies[1] = currency1;
 
         uint256[] memory claimed = claimOperatorFees(currencies);
 
-        assertApproxEqAbs(claimed[0], firstFee + secondFee, TEST_FEE_TOLERANCE, "wrong claimed fee");
-        assertEq(claimed[1], 0, "non-fee token claimed");
-        assertEq(feeToken.balanceOf(operator) - beforeBalance, claimed[0], "wrong operator balance");
+        assertApproxEqAbs(claimed[0], currency0Fee, TEST_FEE_TOLERANCE, "wrong currency0 claim");
+        assertApproxEqAbs(claimed[1], currency1Fee, TEST_FEE_TOLERANCE, "wrong currency1 claim");
+        assertEq(currency0.balanceOf(operator) - currency0Before, claimed[0], "wrong operator currency0 balance");
+        assertEq(currency1.balanceOf(operator) - currency1Before, claimed[1], "wrong operator currency1 balance");
         assertNoAccrual();
     }
     function test_accrued_duplicateCurrency() public {
@@ -89,107 +93,85 @@ contract OperatorFeeTest is BaseTest {
         assertNoAccrual();
     }
     function test_threePoolClaim() public {
-        Currency feeCurrency = feeToken;
         Currency btcb = Currency.wrap(BTCB);
         Currency eth = Currency.wrap(ETH);
         Currency usdc = Currency.wrap(USDC);
+        Currency stable = currency0; // USDT on the default fork
         PoolKey[3] memory pools;
         uint256[3] memory fees;
+        Currency[3] memory feeCurrencies;
         pools[0] = createOrderedHookPool(
-            btcb,
-            feeCurrency,
-            int24(120),
-            SQRT_PRICE_1_OVER_70000,
-            BTC_STABLE_TICK_LOWER,
-            BTC_STABLE_TICK_UPPER,
-            MINT_LIQUIDITY,
-            feeCurrency
+            btcb, stable, int24(120), SQRT_PRICE_1_OVER_70000, BTC_STABLE_TICK_LOWER, BTC_STABLE_TICK_UPPER, MINT_LIQUIDITY
         );
         pools[1] = createOrderedHookPool(
-            eth,
-            feeCurrency,
-            int24(120),
-            SQRT_PRICE_2000,
-            ETH_STABLE_TICK_LOWER,
-            ETH_STABLE_TICK_UPPER,
-            MINT_LIQUIDITY,
-            feeCurrency
+            eth, stable, int24(120), SQRT_PRICE_2000, ETH_STABLE_TICK_LOWER, ETH_STABLE_TICK_UPPER, MINT_LIQUIDITY
         );
         pools[2] = createOrderedHookPool(
-            usdc,
-            feeCurrency,
-            int24(60),
-            SQRT_PRICE_1_1,
-            STABLE_TICK_LOWER,
-            STABLE_TICK_UPPER,
-            MINT_LIQUIDITY,
-            feeCurrency
+            usdc, stable, int24(60), SQRT_PRICE_1_1, STABLE_TICK_LOWER, STABLE_TICK_UPPER, MINT_LIQUIDITY
         );
         {
-            (SwapResult memory result, uint256 fee) = _swapExactInFee(pools[0], feeCurrency, _zeroForOne(pools[0], btcb), 1e18);
+            (SwapResult memory result, uint256 fee) = _swapExactInFee(pools[0], _zeroForOne(pools[0], btcb), 1e18);
             fees[0] = fee;
+            feeCurrencies[0] = feeToken;
             console2.log("[OperatorFee: pool A exact-in claim]");
             swapLog(result, fee);
         }
         {
             (SwapResult memory result,, uint256 fee) =
-                _swapExactOutFee(pools[1], feeCurrency, _zeroForOne(pools[1], eth), 1000e18);
+                _swapExactOutFee(pools[1], _zeroForOne(pools[1], eth), 1000e18);
             fees[1] = fee;
+            feeCurrencies[1] = feeToken;
             console2.log("[OperatorFee: pool B exact-out claim]");
             swapLog(result, fee);
         }
         {
             (SwapResult memory result, uint256 fee) =
-                _swapExactInFee(pools[2], feeCurrency, _zeroForOne(pools[2], feeCurrency), 1000e18);
+                _swapExactInFee(pools[2], _zeroForOne(pools[2], stable), 1000e18);
             fees[2] = fee;
+            feeCurrencies[2] = feeToken;
             console2.log("[OperatorFee: pool C exact-in claim]");
             swapLog(result, fee);
         }
         assertApproxEqAbs(
-            claimOperatorFee(pools[0].toId(), feeCurrency), fees[0], TEST_FEE_TOLERANCE, "wrong pool A claim"
+            claimOperatorFee(pools[0].toId(), feeCurrencies[0]), fees[0], TEST_FEE_TOLERANCE, "wrong pool A claim"
         );
         assertApproxEqAbs(
-            claimOperatorFee(pools[1].toId(), feeCurrency), fees[1], TEST_FEE_TOLERANCE, "wrong pool B claim"
+            claimOperatorFee(pools[1].toId(), feeCurrencies[1]), fees[1], TEST_FEE_TOLERANCE, "wrong pool B claim"
         );
         assertApproxEqAbs(
-            claimOperatorFee(pools[2].toId(), feeCurrency), fees[2], TEST_FEE_TOLERANCE, "wrong pool C claim"
+            claimOperatorFee(pools[2].toId(), feeCurrencies[2]), fees[2], TEST_FEE_TOLERANCE, "wrong pool C claim"
         );
-        assertEq(feeHook.operatorFeeAccrued(pools[0].toId(), feeCurrency), 0, "pool A fee should clear");
-        assertEq(feeHook.operatorFeeAccrued(pools[1].toId(), feeCurrency), 0, "pool B fee should clear");
-        assertEq(feeHook.operatorFeeAccrued(pools[2].toId(), feeCurrency), 0, "pool C fee should clear");
+        assertEq(feeHook.operatorFeeAccrued(pools[0].toId(), feeCurrencies[0]), 0, "pool A fee should clear");
+        assertEq(feeHook.operatorFeeAccrued(pools[1].toId(), feeCurrencies[1]), 0, "pool B fee should clear");
+        assertEq(feeHook.operatorFeeAccrued(pools[2].toId(), feeCurrencies[2]), 0, "pool C fee should clear");
     }
-    function test_feeCurrencySwitch_preserves() public {
-        Currency oldFeeToken = feeToken;
-        (SwapResult memory firstResult, uint256 firstFee) = _swapExactInFee(true, BASE_SWAP_AMOUNT);
-        console2.log("[OperatorFee: fee currency switch old token]");
-        swapLog(firstResult, firstFee);
+    // Fees accrue independently per currency; accruing in one currency never disturbs the other.
+    function test_multiCurrencyAccrual_preserved() public {
+        (SwapResult memory firstResult, uint256 currency1Fee) = _swapExactInFee(true, BASE_SWAP_AMOUNT);
+        console2.log("[OperatorFee: multi-currency first (currency1)]");
+        swapLog(firstResult, currency1Fee);
 
-        uint256 firstAccrued = feeHook.operatorFeeAccrued(key.toId(), oldFeeToken);
-        assertApproxEqAbs(firstAccrued, firstFee, TEST_FEE_TOLERANCE, "wrong first accrual");
-        Currency newFeeToken = oldFeeToken == currency0 ? currency1 : currency0;
-        bool newFeeTokenIsInput = newFeeToken == currency0;
-        userSetPoolFeeCurrency(deployer, key.toId(), newFeeToken);
-        feeToken = newFeeToken;
-        nonFeeToken = newFeeToken == currency0 ? currency1 : currency0;
+        uint256 currency1Accrued = feeHook.operatorFeeAccrued(key.toId(), currency1);
+        assertApproxEqAbs(currency1Accrued, currency1Fee, TEST_FEE_TOLERANCE, "wrong currency1 accrual");
 
-        (SwapResult memory secondResult, uint256 secondFee) = _swapExactInFee(newFeeTokenIsInput, BASE_SWAP_AMOUNT);
-        console2.log("[OperatorFee: fee currency switch new token]");
-        swapLog(secondResult, secondFee);
+        (SwapResult memory secondResult, uint256 currency0Fee) = _swapExactInFee(false, BASE_SWAP_AMOUNT);
+        console2.log("[OperatorFee: multi-currency second (currency0)]");
+        swapLog(secondResult, currency0Fee);
 
         assertApproxEqAbs(
-            feeHook.operatorFeeAccrued(key.toId(), oldFeeToken), firstAccrued, TEST_FEE_TOLERANCE, "old fee changed"
+            feeHook.operatorFeeAccrued(key.toId(), currency1), currency1Accrued, TEST_FEE_TOLERANCE, "currency1 changed"
         );
         assertApproxEqAbs(
-            feeHook.operatorFeeAccrued(key.toId(), newFeeToken), secondFee, TEST_FEE_TOLERANCE, "new fee wrong"
+            feeHook.operatorFeeAccrued(key.toId(), currency0), currency0Fee, TEST_FEE_TOLERANCE, "wrong currency0 accrual"
         );
 
         Currency[] memory currencies = new Currency[](2);
-        currencies[0] = oldFeeToken;
-        currencies[1] = newFeeToken;
+        currencies[0] = currency1;
+        currencies[1] = currency0;
         uint256[] memory claimed = claimOperatorFees(currencies);
 
-        assertApproxEqAbs(claimed[0], firstAccrued, TEST_FEE_TOLERANCE, "wrong old fee claim");
-        assertApproxEqAbs(claimed[1], secondFee, TEST_FEE_TOLERANCE, "wrong new fee claim");
+        assertApproxEqAbs(claimed[0], currency1Fee, TEST_FEE_TOLERANCE, "wrong currency1 claim");
+        assertApproxEqAbs(claimed[1], currency0Fee, TEST_FEE_TOLERANCE, "wrong currency0 claim");
         assertNoAccrual();
     }
     function test_claimOperatorFee_noAccrual() public {

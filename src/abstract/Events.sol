@@ -9,7 +9,6 @@ abstract contract Events {
         uint256 totalShares, uint256 lpShares, uint256 protocolShares, uint256 operatorShares, uint24 lpFeePips
     );
     event TotalFeePipsUpdated(uint24 oldTotalFeePips, uint24 newTotalFeePips, uint24 lpFeePips);
-    event PoolFeeCurrencyUpdated(PoolId indexed poolId, Currency indexed oldFeeCurrency, Currency indexed newFeeCurrency, bool wasConfigured);
     event ProtocolUpdated(address indexed oldProtocolWallet, address indexed newProtocolWallet);
     event OperatorTransferStarted(address indexed currentOperator, address indexed pendingOperator);
     event OperatorUpdated(address indexed oldOperator, address indexed newOperator);

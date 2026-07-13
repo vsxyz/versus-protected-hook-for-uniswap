@@ -3,77 +3,15 @@ pragma solidity ^0.8.20;
 
 import {Ownable} from "@openzeppelin-contracts/access/Ownable.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
-import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
-import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
-import {VersusProtectedHook} from "../../src/VersusProtectedHook.sol";
 import {Errors} from "../../src/abstract/Errors.sol";
 import {BaseTest} from "../BaseTest.sol";
 
 contract ConfigTest is BaseTest {
-    function test_setPoolFeeCurrency_firstSet() public {
-        PoolId poolId = PoolId.wrap(keccak256("pool fee currency config test"));
-
-        userSetPoolFeeCurrency(deployer, poolId, currency1);
-
-        (Currency configuredFeeCurrency, bool isConfigured) = feeHook.poolFeeCurrency(poolId);
-        assertTrue(isConfigured, "fee currency should be configured");
-        assertTrue(configuredFeeCurrency == currency1, "fee currency mismatch");
-        (configuredFeeCurrency, isConfigured) = feeHook.FEE_TOKEN(poolId);
-        assertTrue(isConfigured, "FEE_TOKEN view should agree");
-        assertTrue(configuredFeeCurrency == currency1, "FEE_TOKEN view should match storage");
-    }
-    function test_setPoolFeeCurrency_updateOnInitializedPool() public {
-        PoolId poolId = key.toId();
-        Currency other = feeToken == currency0 ? currency1 : currency0;
-
-        userSetPoolFeeCurrency(deployer, poolId, other);
-
-        (Currency configuredFeeCurrency, bool isConfigured) = feeHook.FEE_TOKEN(poolId);
-        assertTrue(isConfigured, "fee token should stay configured");
-        assertTrue(configuredFeeCurrency == other, "fee token should update to pool's other currency");
-    }
-    function test_setPoolFeeCurrency_onlyOwner() public {
-        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, lpUser));
-        userSetPoolFeeCurrency(lpUser, key.toId(), currency1);
-    }
-    function test_lpFee_missingCurrency() public {
-        address freshDeployer = makeAddr("freshDeployer");
-        (VersusProtectedHook freshHook, PoolKey memory freshKey) = deployHook(freshDeployer, admin, operator);
-
-        vm.expectRevert(abi.encodeWithSelector(Errors.PoolFeeCurrencyNotConfigured.selector, freshKey.toId()));
-        freshHook.lpFeePipsForSwap(freshKey, true);
-    }
-    function test_lpFee_invalidCurrency() public {
-        address freshDeployer = makeAddr("freshDeployer");
-        (VersusProtectedHook freshHook, PoolKey memory freshKey) = deployHook(freshDeployer, admin, operator);
-        Currency invalidFeeCurrency = Currency.wrap(makeAddr("invalidFeeCurrency"));
-
-        vm.prank(freshHook.owner());
-        freshHook.setPoolFeeCurrency(freshKey.toId(), invalidFeeCurrency);
-
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                Errors.InvalidPoolFeeCurrency.selector,
-                freshKey.toId(),
-                invalidFeeCurrency,
-                freshKey.currency0,
-                freshKey.currency1
-            )
-        );
-        freshHook.lpFeePipsForSwap(freshKey, true);
-    }
-    function test_lpFeePips_directional() public {
-        PoolId poolId = key.toId();
-        feeToken = currency0;
-        nonFeeToken = currency1;
-        userSetPoolFeeCurrency(deployer, poolId, currency0);
-        assertEq(feeHook.lpFeePipsForSwap(key, true), getLpFeePips(true), "fee-token input should be adjusted");
-        assertEq(feeHook.lpFeePipsForSwap(key, false), getLpFeePips(false), "non-fee input should use LP share fee");
-        feeToken = currency1;
-        nonFeeToken = currency0;
-        userSetPoolFeeCurrency(deployer, poolId, currency1);
-        assertEq(feeHook.lpFeePipsForSwap(key, true), getLpFeePips(true), "non-fee input should use LP share fee");
-        assertEq(feeHook.lpFeePipsForSwap(key, false), getLpFeePips(false), "fee-token input should be adjusted");
+    // The hook fee is charged on the unspecified currency, so the LP fee depends only on the swap
+    // type: exact input -> hook fee on output -> simple LP share; exact output -> adjusted LP fee.
+    function test_lpFeePips_byExactType() public view {
+        assertEq(feeHook.lpFeePipsForSwap(true), getLpFeePips(true), "exact-input LP fee should use simple share");
+        assertEq(feeHook.lpFeePipsForSwap(false), getLpFeePips(false), "exact-output LP fee should be adjusted");
     }
     function test_setProtocol() public {
         address newProtocol = makeAddr("newProtocol");
@@ -180,9 +118,6 @@ contract ConfigTest is BaseTest {
         feeHook.acceptOperator();
     }
     function test_onlyOwner_operatorCannotCall() public {
-        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, operator));
-        userSetPoolFeeCurrency(operator, key.toId(), currency1);
-
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, operator));
         userSetProtocol(operator, makeAddr("newProtocol"));
 

@@ -30,7 +30,6 @@ contract DeployScript is Script {
         address create2Deployer;
         address tokenA;
         address tokenB;
-        address feeToken;
         int24 tickSpacing;
         uint24 referenceFeeTier;
         uint160 sqrtPriceX96;
@@ -64,7 +63,6 @@ contract DeployScript is Script {
         cfg.create2Deployer = DEFAULT_CREATE2_DEPLOYER;
         cfg.tokenA = vm.envAddress("POOL_TOKEN_A");
         cfg.tokenB = vm.envAddress("POOL_TOKEN_B");
-        cfg.feeToken = vm.envAddress("POOL_FEE_TOKEN");
         cfg.tickSpacing = _resolveTickSpacing(vm.envOr("POOL_TICK_SPACING", uint256(0)), vm.envOr("REFERENCE_FEE_TIER", uint256(0)));
         cfg.referenceFeeTier = uint24(vm.envOr("REFERENCE_FEE_TIER", uint256(0)));
         cfg.sqrtPriceX96 = uint160(vm.envOr("POOL_SQRT_PRICE_X96", uint256(0)));
@@ -81,8 +79,6 @@ contract DeployScript is Script {
         (Currency currency0, Currency currency1, uint256 priceAmount0, uint256 priceAmount1) =
             _sortPoolInputs(cfg.tokenA, cfg.tokenB, cfg.priceAmountA, cfg.priceAmountB);
         cfg.sqrtPriceX96 = _resolveSqrtPriceX96(cfg.sqrtPriceX96, priceAmount0, priceAmount1);
-        Currency poolFeeToken = Currency.wrap(cfg.feeToken);
-        require(poolFeeToken == currency0 || poolFeeToken == currency1, "DeployScript: invalid pool fee token");
 
         PoolKey memory key = PoolKey({
             currency0: currency0,
@@ -104,7 +100,6 @@ contract DeployScript is Script {
         console2.log("Expected hook flags:", uint256(HOOK_FLAGS));
         console2.log("Pool currency0:", Currency.unwrap(currency0));
         console2.log("Pool currency1:", Currency.unwrap(currency1));
-        console2.log("Pool fee token:", cfg.feeToken);
         if (priceAmount0 > 0 && priceAmount1 > 0) {
             console2.log("Initial price amount currency0:", priceAmount0);
             console2.log("Initial price amount currency1:", priceAmount1);
@@ -118,7 +113,6 @@ contract DeployScript is Script {
 
         vm.startBroadcast(cfg.deployerPrivateKey);
         hook = _deployHook(cfg, salt);
-        hook.setPoolFeeCurrency(poolId, poolFeeToken);
         console2.log(hook.owner());
         console2.log(cfg.owner);
         require(hook.owner() == cfg.owner, "DeployScript: owner mismatch");
