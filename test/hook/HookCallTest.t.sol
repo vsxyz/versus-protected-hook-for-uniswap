@@ -77,6 +77,21 @@ contract HookCallTest is BaseTest {
                 ""
             );
     }
+    function test_afterAddLiquidity_notImplemented() public {
+        vm.prank(address(manager));
+        vm.expectRevert(BaseHook.HookNotImplemented.selector);
+        IHooks(hook)
+            .afterAddLiquidity(
+                address(manager),
+                key,
+                IPoolManager.ModifyLiquidityParams({
+                    tickLower: TICK_LOWER, tickUpper: TICK_UPPER, liquidityDelta: 1000, salt: bytes32(0)
+                }),
+                BalanceDelta.wrap(0),
+                BalanceDelta.wrap(0),
+                ""
+            );
+    }
     function test_beforeRemoveLiquidity_notImplemented() public {
         vm.prank(address(manager));
         vm.expectRevert(BaseHook.HookNotImplemented.selector);
@@ -177,7 +192,7 @@ contract HookCallTest is BaseTest {
         assertFalse(permissions.beforeInitialize, "beforeInitialize should be disabled");
         assertTrue(permissions.afterInitialize, "afterInitialize should be enabled");
         assertFalse(permissions.beforeAddLiquidity, "beforeAddLiquidity should be disabled");
-        assertTrue(permissions.afterAddLiquidity, "afterAddLiquidity should be enabled");
+        assertFalse(permissions.afterAddLiquidity, "afterAddLiquidity should be disabled");
         assertFalse(permissions.beforeRemoveLiquidity, "beforeRemoveLiquidity should be disabled");
         assertFalse(permissions.afterRemoveLiquidity, "afterRemoveLiquidity should be disabled");
         assertTrue(permissions.beforeSwap, "beforeSwap should be enabled");

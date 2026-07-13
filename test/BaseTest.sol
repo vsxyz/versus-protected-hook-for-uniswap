@@ -2,7 +2,6 @@
 pragma solidity ^0.8.20;
 
 import {Test, console2} from "forge-std/Test.sol";
-import {Vm} from "forge-std/Vm.sol";
 import {VersusProtectedHook} from "src/VersusProtectedHook.sol";
 import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
@@ -47,8 +46,8 @@ abstract contract BaseTest is Test {
     address constant USDC = 0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d;
 
     uint160 constant HOOK_FLAGS = uint160(
-        Hooks.AFTER_INITIALIZE_FLAG | Hooks.AFTER_ADD_LIQUIDITY_FLAG | Hooks.BEFORE_SWAP_FLAG
-            | Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG | Hooks.AFTER_SWAP_FLAG | Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG
+        Hooks.AFTER_INITIALIZE_FLAG | Hooks.BEFORE_SWAP_FLAG | Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG
+            | Hooks.AFTER_SWAP_FLAG | Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG
     );
 
     uint160 constant SQRT_PRICE_600 = 3234556234705018968258093095;
@@ -77,9 +76,6 @@ abstract contract BaseTest is Test {
     uint256 constant TEST_FEE_TOLERANCE = 3;
     
     uint256 constant MINT_LIQUIDITY = 1_000_000e18;
-    bytes32 constant ADD_LIQUIDITY_OBSERVED_TOPIC =
-        keccak256("AddLiquidityObserved(address,address,address,address,int128,int128,int256)");
-
     struct Balances {
         uint256 swapperCurrency0;
         uint256 swapperCurrency1;
@@ -456,7 +452,6 @@ abstract contract BaseTest is Test {
     }
 
     // User action helpers
-    // Hook `sender` is the periphery contract, so tests separate prank user from hook sender.
     function userMintPosition(address user, address owner, int24 tickLower, int24 tickUpper, uint256 liquidity)
         internal
     {
@@ -470,35 +465,15 @@ abstract contract BaseTest is Test {
         int24 tickUpper,
         uint256 liquidity
     ) internal {
-        userMintPositionWithHookData(pool, user, owner, tickLower, tickUpper, liquidity, abi.encode(owner));
-    }
-    function userMintPositionWithHookData(
-        address user,
-        address owner,
-        int24 tickLower,
-        int24 tickUpper,
-        uint256 liquidity,
-        bytes memory hookData
-    ) internal {
-        userMintPositionWithHookData(key, user, owner, tickLower, tickUpper, liquidity, hookData);
-    }
-    function userMintPositionWithHookData(
-        PoolKey memory pool,
-        address user,
-        address owner,
-        int24 tickLower,
-        int24 tickUpper,
-        uint256 liquidity,
-        bytes memory hookData
-    ) internal {
         vm.prank(user, user);
         bytes memory actions = abi.encodePacked(
             uint8(Actions.MINT_POSITION), uint8(Actions.CLOSE_CURRENCY), uint8(Actions.CLOSE_CURRENCY)
         );
 
         bytes[] memory params = new bytes[](3);
-        params[0] =
-            abi.encode(pool, tickLower, tickUpper, liquidity, type(uint128).max, type(uint128).max, owner, hookData);
+        params[0] = abi.encode(
+            pool, tickLower, tickUpper, liquidity, type(uint128).max, type(uint128).max, owner, bytes("")
+        );
         params[1] = abi.encode(pool.currency0);
         params[2] = abi.encode(pool.currency1);
 
@@ -738,29 +713,6 @@ abstract contract BaseTest is Test {
         uint256 numerator = totalFeePips * feeHook.LP_SHARES() * TEST_PIPS_DENOMINATOR;
         uint256 denominator = totalShares * TEST_PIPS_DENOMINATOR - totalFeePips * hookShares;
         return uint24(FullMath.mulDivRoundingUp(numerator, 1, denominator));
-    }
-    function _decodeAddLiquidityObserved(Vm.Log[] memory entries)
-        internal
-        pure
-        returns (
-            address sender,
-            address actualOwner,
-            address observedCurrency0,
-            address observedCurrency1,
-            int128 amount0,
-            int128 amount1,
-            int256 liquidityDelta
-        )
-    {
-        for (uint256 i; i < entries.length; ++i) {
-            if (entries[i].topics.length == 0 || entries[i].topics[0] != ADD_LIQUIDITY_OBSERVED_TOPIC) continue;
-            return abi.decode(entries[i].data, (address, address, address, address, int128, int128, int256));
-        }
-        revert("AddLiquidityObserved not found");
-    }
-    function _inputAmount(int128 rawAmount) internal pure returns (uint256) {
-        require(rawAmount <= 0, "expected non-positive delta");
-        return uint256(uint128(-rawAmount));
     }
     function _balances() internal view returns (Balances memory b) {
         b.swapperCurrency0 = currency0.balanceOf(swapper);

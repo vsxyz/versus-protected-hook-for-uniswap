@@ -16,13 +16,4 @@ abstract contract Events {
     event OperatorFeeAccrued(PoolId indexed poolId, Currency indexed currency, uint256 feeAmount, uint256 totalAccrued);
     event ProtocolFeesClaimed(PoolId indexed poolId, Currency indexed currency, address protocol, uint256 feeAmount);
     event OperatorFeesClaimed(PoolId indexed poolId, Currency indexed currency, address operator, uint256 feeAmount);
-    event AddLiquidityObserved(
-        address sender,
-        address actualOwner,
-        Currency currency0,
-        Currency currency1,
-        int128 amount0,
-        int128 amount1,
-        int256 liquidityDelta
-    );
 }

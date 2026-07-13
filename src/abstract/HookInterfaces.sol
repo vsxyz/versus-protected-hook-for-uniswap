@@ -35,7 +35,7 @@ abstract contract HookInterfaces is BaseHook, Operations {
             afterInitialize: true,
             // Add Liquidity
             beforeAddLiquidity: false,
-            afterAddLiquidity: true,
+            afterAddLiquidity: false,
             // Remove Liquidity
             beforeRemoveLiquidity: false,
             afterRemoveLiquidity: false,
@@ -72,31 +72,6 @@ abstract contract HookInterfaces is BaseHook, Operations {
     {
         poolManager.updateDynamicLPFee(key, totalFeePips);
         return IHooks.afterInitialize.selector;
-    }
-
-    /// @dev
-    /// Called immediately after liquidity is added.
-    /// - `sender`: the caller of PoolManager.modifyLiquidity
-    /// - `actualOwner`: the real position owner passed by the periphery in hookData
-    /// - `delta.amount0/amount1`: token changes from the caller's perspective
-    ///   In a normal add-liquidity flow, negative values mean the caller supplied tokens to the pool.
-    /// - `params.liquidityDelta`: the amount of liquidity added in this call
-    ///
-    /// This function only emits an observation event and does not change the hook's own balances.
-    function _afterAddLiquidity(
-        address sender,
-        PoolKey calldata key,
-        IPoolManager.ModifyLiquidityParams calldata params,
-        BalanceDelta delta,
-        BalanceDelta, /* feesAccrued */
-        bytes calldata hookData
-    ) internal virtual override returns (bytes4, BalanceDelta) {
-        address actualOwner = hookData.length == 32 ? abi.decode(hookData, (address)) : address(0);
-        emit AddLiquidityObserved(
-            sender, actualOwner, key.currency0, key.currency1, delta.amount0(), delta.amount1(), params.liquidityDelta
-        );
-
-        return (IHooks.afterAddLiquidity.selector, BalanceDelta.wrap(0));
     }
 
     /// @dev
