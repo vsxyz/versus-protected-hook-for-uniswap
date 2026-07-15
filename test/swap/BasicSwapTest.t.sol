@@ -179,11 +179,7 @@ contract BasicSwapTest is BaseTest {
             assertCleanRevert(beforeSwap);
         }
     }
-    function testFuzz_exactInputFeeBound(bool useCurrency1Fee, bool zeroForOne, uint256 seed) public {
-        feeToken = useCurrency1Fee ? currency1 : currency0;
-        nonFeeToken = useCurrency1Fee ? currency0 : currency1;
-        userSetPoolFeeCurrency(deployer, key.toId(), feeToken);
-
+    function testFuzz_exactInputFeeBound(bool zeroForOne, uint256 seed) public {
         uint128 amountIn = basePoolUsesConfiguredEnv
             ? uint128(bound(seed, 1e15, zeroForOne ? baseCurrency0SwapAmount : baseCurrency1SwapAmount))
             : (
@@ -196,11 +192,7 @@ contract BasicSwapTest is BaseTest {
 
         assertFee(result, expectedFee);
     }
-    function testFuzz_exactOutputFeeBound(bool useCurrency1Fee, bool zeroForOne, uint256 seed) public {
-        feeToken = useCurrency1Fee ? currency1 : currency0;
-        nonFeeToken = useCurrency1Fee ? currency0 : currency1;
-        userSetPoolFeeCurrency(deployer, key.toId(), feeToken);
-
+    function testFuzz_exactOutputFeeBound(bool zeroForOne, uint256 seed) public {
         uint128 seedAmountIn = basePoolUsesConfiguredEnv
             ? uint128(bound(seed, 1e15, zeroForOne ? baseCurrency0SwapAmount : baseCurrency1SwapAmount))
             : (

@@ -2,7 +2,6 @@
 pragma solidity ^0.8.20;
 
 import {Test, console2} from "forge-std/Test.sol";
-import {Vm} from "forge-std/Vm.sol";
 import {VersusProtectedHook} from "src/VersusProtectedHook.sol";
 import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
@@ -47,8 +46,8 @@ abstract contract BaseTest is Test {
     address constant USDC = 0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d;
 
     uint160 constant HOOK_FLAGS = uint160(
-        Hooks.AFTER_INITIALIZE_FLAG | Hooks.AFTER_ADD_LIQUIDITY_FLAG | Hooks.BEFORE_SWAP_FLAG
-            | Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG | Hooks.AFTER_SWAP_FLAG | Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG
+        Hooks.AFTER_INITIALIZE_FLAG | Hooks.BEFORE_SWAP_FLAG | Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG
+            | Hooks.AFTER_SWAP_FLAG | Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG
     );
 
     uint160 constant SQRT_PRICE_600 = 3234556234705018968258093095;
@@ -77,9 +76,6 @@ abstract contract BaseTest is Test {
     uint256 constant TEST_FEE_TOLERANCE = 3;
     
     uint256 constant MINT_LIQUIDITY = 1_000_000e18;
-    bytes32 constant ADD_LIQUIDITY_OBSERVED_TOPIC =
-        keccak256("AddLiquidityObserved(address,address,address,address,int128,int128,int256)");
-
     struct Balances {
         uint256 swapperCurrency0;
         uint256 swapperCurrency1;
@@ -229,14 +225,10 @@ abstract contract BaseTest is Test {
         });
         basePoolId = PoolId.unwrap(key.toId());
 
-        vm.prank(deployer);
-        feeHook.setPoolFeeCurrency(key.toId(), Currency.wrap(USDT));
-        
-        bool isFeeTokenConfigured;
-        (feeToken, isFeeTokenConfigured) = feeHook.FEE_TOKEN(key.toId());
-        require(isFeeTokenConfigured, "fee token not configured");
-        require(feeToken == currency0 || feeToken == currency1, "fee token not in pool");
-        nonFeeToken = feeToken == currency0 ? currency1 : currency0;
+        // The hook no longer has a configured fee currency; the fee currency is derived per swap
+        // (the unspecified side). feeToken/nonFeeToken are set by the swap-fee helpers below.
+        feeToken = currency0;
+        nonFeeToken = currency1;
         manager.initialize(key, SQRT_PRICE_600);
 
         basePoolUsesConfiguredEnv = false;
@@ -270,6 +262,9 @@ abstract contract BaseTest is Test {
         deployer = feeHook.owner();
         admin = feeHook.PROTOCOL_WALLET();
         operator = feeHook.OPERATOR_WALLET();
+        // Placeholders; the fee currency is derived per swap by the swap-fee helpers.
+        feeToken = currency0;
+        nonFeeToken = currency1;
         uint256 configuredTickSpacing = vm.envOr("POOL_TICK_SPACING", uint256(uint24(BASE_TICK_SPACING)));
         require(configuredTickSpacing <= uint256(uint24(type(int24).max)), "configured tick spacing too large");
         basePoolTickSpacing = int24(int256(configuredTickSpacing));
@@ -283,12 +278,6 @@ abstract contract BaseTest is Test {
         require(PoolId.unwrap(key.toId()) == basePoolId, "configured pool id mismatch");
         (uint160 sqrtPriceX96, int24 liveTick,,) = manager.getSlot0(PoolId.wrap(basePoolId));
         require(sqrtPriceX96 != 0, "configured pool not initialized");
-
-        bool isFeeTokenConfigured;
-        (feeToken, isFeeTokenConfigured) = feeHook.FEE_TOKEN(key.toId());
-        require(isFeeTokenConfigured, "fee token not configured");
-        require(feeToken == currency0 || feeToken == currency1, "fee token not in pool");
-        nonFeeToken = feeToken == currency0 ? currency1 : currency0;
 
         basePoolUsesConfiguredEnv = true;
         basePoolSeedsBalances = true;
@@ -403,22 +392,27 @@ abstract contract BaseTest is Test {
         internal
         returns (SwapResult memory result, uint256 expectedOperatorFee)
     {
-        (result, expectedOperatorFee) = _swapExactInFee(key, feeToken, zeroForOne, amountIn);
+        (result, expectedOperatorFee) = _swapExactInFee(key, zeroForOne, amountIn);
     }
-    function _swapExactInFee(PoolKey memory pool, Currency poolFeeToken, bool zeroForOne, uint128 amountIn)
+    // Exact input: the hook fee is charged on the OUTPUT (unspecified) currency, from the realized delta.
+    // Sets feeToken/nonFeeToken to the fee currency for this swap so the assert helpers target it.
+    function _swapExactInFee(PoolKey memory pool, bool zeroForOne, uint128 amountIn)
         internal
         returns (SwapResult memory result, uint256 expectedOperatorFee)
     {
-        _checkPoolFeeToken(pool, poolFeeToken);
+        Currency outputCurrency = zeroForOne ? pool.currency1 : pool.currency0;
+        feeToken = outputCurrency;
+        nonFeeToken = zeroForOne ? pool.currency0 : pool.currency1;
 
-        uint256 feeTokenBefore = poolFeeToken.balanceOf(swapper);
+        uint256 outputBefore = outputCurrency.balanceOf(swapper);
         Balances memory beforeSwap = _balances();
         _swapExactIn(pool, zeroForOne, amountIn, 0);
         result = swapState(beforeSwap);
 
-        bool feeTokenIsInput = poolFeeToken == (zeroForOne ? pool.currency0 : pool.currency1);
-        uint256 feeBaseAmount = feeTokenIsInput ? amountIn : _increase(feeTokenBefore, poolFeeToken.balanceOf(swapper));
-        uint256 expectedHookFee = getHookFee({amount: feeBaseAmount, feeIncluded: feeTokenIsInput});
+        // Swapper receives (gross output - hook fee); the gross-based hook fee equals the
+        // net-based share of what the swapper actually received.
+        uint256 received = _increase(outputBefore, outputCurrency.balanceOf(swapper));
+        uint256 expectedHookFee = getHookFee({amount: received, feeIncluded: false});
         uint256 hookShares = feeHook.HOOK_SHARES();
         uint256 expectedProtocolFee =
             expectedHookFee == 0 || hookShares == 0 ? 0 : (expectedHookFee * feeHook.PROTOCOL_SHARES()) / hookShares;
@@ -428,29 +422,28 @@ abstract contract BaseTest is Test {
         internal
         returns (SwapResult memory result, uint256 expectedHookFee, uint256 expectedOperatorFee)
     {
-        (result, expectedHookFee, expectedOperatorFee) = _swapExactOutFee(key, feeToken, zeroForOne, amountOut);
+        (result, expectedHookFee, expectedOperatorFee) = _swapExactOutFee(key, zeroForOne, amountOut);
     }
-    function _swapExactOutFee(PoolKey memory pool, Currency poolFeeToken, bool zeroForOne, uint128 amountOut)
+    // Exact output: the hook fee is charged on the INPUT (unspecified) currency, from the realized delta.
+    function _swapExactOutFee(PoolKey memory pool, bool zeroForOne, uint128 amountOut)
         internal
         returns (SwapResult memory result, uint256 expectedHookFee, uint256 expectedOperatorFee)
     {
-        _checkPoolFeeToken(pool, poolFeeToken);
+        Currency inputCurrency = zeroForOne ? pool.currency0 : pool.currency1;
+        feeToken = inputCurrency;
+        nonFeeToken = zeroForOne ? pool.currency1 : pool.currency0;
 
-        bool feeTokenIsInput = poolFeeToken == (zeroForOne ? pool.currency0 : pool.currency1);
-        uint256 feeTokenBefore = poolFeeToken.balanceOf(swapper);
-        uint256 feeSinkBefore = poolFeeToken.balanceOf(feeHook.PROTOCOL_WALLET()) + poolFeeToken.balanceOf(hook);
+        uint256 feeTokenBefore = inputCurrency.balanceOf(swapper);
+        uint256 feeSinkBefore = inputCurrency.balanceOf(feeHook.PROTOCOL_WALLET()) + inputCurrency.balanceOf(hook);
 
         Balances memory beforeSwap = _balances();
         _swapExactOut(pool, zeroForOne, amountOut, type(uint128).max);
         result = swapState(beforeSwap);
 
-        if (feeTokenIsInput) {
-            expectedHookFee = getHookFee({
-                amount: _exactOutNetInput(poolFeeToken, feeTokenBefore, feeSinkBefore), feeIncluded: false
-            });
-        } else {
-            expectedHookFee = getHookFee({amount: amountOut, feeIncluded: false});
-        }
+        // The hook fee is the net-based share of the realized pool input.
+        expectedHookFee = getHookFee({
+            amount: _exactOutNetInput(inputCurrency, feeTokenBefore, feeSinkBefore), feeIncluded: false
+        });
 
         uint256 hookShares = feeHook.HOOK_SHARES();
         uint256 expectedProtocolFee =
@@ -459,7 +452,6 @@ abstract contract BaseTest is Test {
     }
 
     // User action helpers
-    // Hook `sender` is the periphery contract, so tests separate prank user from hook sender.
     function userMintPosition(address user, address owner, int24 tickLower, int24 tickUpper, uint256 liquidity)
         internal
     {
@@ -473,43 +465,19 @@ abstract contract BaseTest is Test {
         int24 tickUpper,
         uint256 liquidity
     ) internal {
-        userMintPositionWithHookData(pool, user, owner, tickLower, tickUpper, liquidity, abi.encode(owner));
-    }
-    function userMintPositionWithHookData(
-        address user,
-        address owner,
-        int24 tickLower,
-        int24 tickUpper,
-        uint256 liquidity,
-        bytes memory hookData
-    ) internal {
-        userMintPositionWithHookData(key, user, owner, tickLower, tickUpper, liquidity, hookData);
-    }
-    function userMintPositionWithHookData(
-        PoolKey memory pool,
-        address user,
-        address owner,
-        int24 tickLower,
-        int24 tickUpper,
-        uint256 liquidity,
-        bytes memory hookData
-    ) internal {
         vm.prank(user, user);
         bytes memory actions = abi.encodePacked(
             uint8(Actions.MINT_POSITION), uint8(Actions.CLOSE_CURRENCY), uint8(Actions.CLOSE_CURRENCY)
         );
 
         bytes[] memory params = new bytes[](3);
-        params[0] =
-            abi.encode(pool, tickLower, tickUpper, liquidity, type(uint128).max, type(uint128).max, owner, hookData);
+        params[0] = abi.encode(
+            pool, tickLower, tickUpper, liquidity, type(uint128).max, type(uint128).max, owner, bytes("")
+        );
         params[1] = abi.encode(pool.currency0);
         params[2] = abi.encode(pool.currency1);
 
         posm.modifyLiquidities(abi.encode(actions, params), block.timestamp + 120);
-    }
-    function userSetPoolFeeCurrency(address user, PoolId poolId, Currency feeCurrency) internal {
-        vm.prank(user);
-        feeHook.setPoolFeeCurrency(poolId, feeCurrency);
     }
     function userSetProtocol(address user, address newProtocolAddress) internal {
         vm.prank(user);
@@ -628,12 +596,11 @@ abstract contract BaseTest is Test {
         uint160 sqrtPriceX96,
         int24 tickLower,
         int24 tickUpper,
-        uint256 liquidity,
-        Currency poolFeeToken
+        uint256 liquidity
     ) internal returns (PoolKey memory pool) {
         (Currency poolCurrency0, Currency poolCurrency1) = _sortedCurrencies(tokenA, tokenB);
         pool = createHookPool(
-            poolCurrency0, poolCurrency1, tickSpacing, sqrtPriceX96, tickLower, tickUpper, liquidity, poolFeeToken
+            poolCurrency0, poolCurrency1, tickSpacing, sqrtPriceX96, tickLower, tickUpper, liquidity
         );
     }
 
@@ -644,11 +611,9 @@ abstract contract BaseTest is Test {
         uint160 sqrtPriceX96,
         int24 tickLower,
         int24 tickUpper,
-        uint256 liquidity,
-        Currency poolFeeToken
+        uint256 liquidity
     ) internal returns (PoolKey memory pool) {
         require(Currency.unwrap(poolCurrency0) < Currency.unwrap(poolCurrency1), "pool currencies out of order");
-        require(poolFeeToken == poolCurrency0 || poolFeeToken == poolCurrency1, "fee token not in pool");
 
         pool = PoolKey({
             currency0: poolCurrency0,
@@ -658,7 +623,6 @@ abstract contract BaseTest is Test {
             hooks: IHooks(hook)
         });
 
-        userSetPoolFeeCurrency(deployer, pool.toId(), poolFeeToken);
         manager.initialize(pool, sqrtPriceX96);
 
         if (pool.currency0.balanceOf(lpUser) < 12_000_000e18) {
@@ -678,13 +642,6 @@ abstract contract BaseTest is Test {
 
         userMintPosition(pool, lpUser, lpUser, tickLower, tickUpper, liquidity);
     }
-    function _checkPoolFeeToken(PoolKey memory pool, Currency poolFeeToken) internal view {
-        (Currency configuredFeeToken, bool isFeeTokenConfigured) = feeHook.FEE_TOKEN(pool.toId());
-        require(isFeeTokenConfigured, "fee token not configured");
-        require(configuredFeeToken == poolFeeToken, "wrong pool fee token");
-        require(poolFeeToken == pool.currency0 || poolFeeToken == pool.currency1, "fee token not in pool");
-    }
-
     function _exactOutNetInput(Currency poolFeeToken, uint256 feeTokenBefore, uint256 feeSinkBefore)
         internal
         view
@@ -741,12 +698,14 @@ abstract contract BaseTest is Test {
         uint256 denominator = feeHook.TOTAL_SHARES() * TEST_PIPS_DENOMINATOR - totalFeePips * hookShares;
         return FullMath.mulDivRoundingUp(amount, totalFeePips * hookShares, denominator);
     }
-    function getLpFeePips(bool zeroForOne) internal view returns (uint24) {
+    // LP fee for a swap of the given type. The hook fee lands on the input side for exact-output
+    // swaps (adjusted LP fee) and on the output side for exact-input swaps (simple LP share).
+    function getLpFeePips(bool exactInput) internal view returns (uint24) {
         uint256 totalFeePips = feeHook.TOTAL_FEE_PIPS();
         uint256 totalShares = feeHook.TOTAL_SHARES();
         if (totalFeePips == 0 || totalShares == 0) return 0;
 
-        if (!(feeToken == (zeroForOne ? currency0 : currency1))) {
+        if (exactInput) {
             return uint24(FullMath.mulDiv(totalFeePips, feeHook.LP_SHARES(), totalShares));
         }
 
@@ -754,29 +713,6 @@ abstract contract BaseTest is Test {
         uint256 numerator = totalFeePips * feeHook.LP_SHARES() * TEST_PIPS_DENOMINATOR;
         uint256 denominator = totalShares * TEST_PIPS_DENOMINATOR - totalFeePips * hookShares;
         return uint24(FullMath.mulDivRoundingUp(numerator, 1, denominator));
-    }
-    function _decodeAddLiquidityObserved(Vm.Log[] memory entries)
-        internal
-        pure
-        returns (
-            address sender,
-            address actualOwner,
-            address observedCurrency0,
-            address observedCurrency1,
-            int128 amount0,
-            int128 amount1,
-            int256 liquidityDelta
-        )
-    {
-        for (uint256 i; i < entries.length; ++i) {
-            if (entries[i].topics.length == 0 || entries[i].topics[0] != ADD_LIQUIDITY_OBSERVED_TOPIC) continue;
-            return abi.decode(entries[i].data, (address, address, address, address, int128, int128, int256));
-        }
-        revert("AddLiquidityObserved not found");
-    }
-    function _inputAmount(int128 rawAmount) internal pure returns (uint256) {
-        require(rawAmount <= 0, "expected non-positive delta");
-        return uint256(uint128(-rawAmount));
     }
     function _balances() internal view returns (Balances memory b) {
         b.swapperCurrency0 = currency0.balanceOf(swapper);

@@ -7,22 +7,6 @@ import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Utils} from "./Utils.sol";
 
 abstract contract Operations is Utils {
-    function _setPoolFeeCurrency(PoolId poolId, Currency feeCurrency) internal {
-        Currency oldFeeCurrency;
-        bool wasConfigured;
-        (oldFeeCurrency, wasConfigured) = _poolFeeCurrencyConfig(poolId);
-        if (isPoolRegisteredByPool[poolId]) {
-            Pairs memory pairs = pairsByPool[poolId];
-            if (!(pairs.currency0 == feeCurrency || pairs.currency1 == feeCurrency)) {
-                revert InvalidPoolFeeCurrency(poolId, feeCurrency, pairs.currency0, pairs.currency1);
-            }
-        }
-        poolFeeToken[poolId] = feeCurrency;
-        isPoolFeeCurrencyConfiguredByPool[poolId] = true;
-
-        emit PoolFeeCurrencyUpdated(poolId, oldFeeCurrency, feeCurrency, wasConfigured);
-    }
-
     function _setProtocol(address newProtocolWallet) internal {
         if (newProtocolWallet == address(0)) revert InvalidRecipient();
 
@@ -76,11 +60,10 @@ abstract contract Operations is Utils {
         emit FeeSharesUpdated(newTotalShares, newLpShares, newProtocolShares, newOperatorShares, adjustedLPFeePips());
     }
 
-    function _takeAndSplit(PoolId poolId, Currency currency0, Currency currency1, uint256 feeAmount) internal {
+    function _takeAndSplit(PoolId poolId, Currency feeCurrency, uint256 feeAmount) internal {
         (uint256 protocolFee, uint256 operatorFee) = splitHookFeeAmount(feeAmount);
         if (protocolFee == 0 && operatorFee == 0) return;
 
-        Currency feeCurrency = _poolFeeCurrency(poolId, currency0, currency1);
         uint256 feeCurrencyId = feeCurrency.toId();
 
         // Take protocol and operator shares into the hook with one PoolManager call.

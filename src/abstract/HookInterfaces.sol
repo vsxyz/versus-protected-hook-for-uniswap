@@ -9,8 +9,7 @@ import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {
     BeforeSwapDelta,
-    BeforeSwapDeltaLibrary,
-    toBeforeSwapDelta
+    BeforeSwapDeltaLibrary
 } from "@uniswap/v4-core/src/types/BeforeSwapDelta.sol";
 import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
@@ -36,7 +35,7 @@ abstract contract HookInterfaces is BaseHook, Operations {
             afterInitialize: true,
             // Add Liquidity
             beforeAddLiquidity: false,
-            afterAddLiquidity: true,
+            afterAddLiquidity: false,
             // Remove Liquidity
             beforeRemoveLiquidity: false,
             afterRemoveLiquidity: false,
@@ -71,82 +70,35 @@ abstract contract HookInterfaces is BaseHook, Operations {
         override
         returns (bytes4)
     {
-        _poolFeeCurrency(key.toId(), key.currency0, key.currency1);
         poolManager.updateDynamicLPFee(key, totalFeePips);
-        pairsByPool[key.toId()] = Pairs({
-            currency0: key.currency0,
-            currency1: key.currency1
-        });
-        isPoolRegisteredByPool[key.toId()] = true;
         return IHooks.afterInitialize.selector;
     }
 
     /// @dev
-    /// Called immediately after liquidity is added.
-    /// - `sender`: the caller of PoolManager.modifyLiquidity
-    /// - `actualOwner`: the real position owner passed by the periphery in hookData
-    /// - `delta.amount0/amount1`: token changes from the caller's perspective
-    ///   In a normal add-liquidity flow, negative values mean the caller supplied tokens to the pool.
-    /// - `params.liquidityDelta`: the amount of liquidity added in this call
-    ///
-    /// This function only emits an observation event and does not change the hook's own balances.
-    function _afterAddLiquidity(
-        address sender,
-        PoolKey calldata key,
-        IPoolManager.ModifyLiquidityParams calldata params,
-        BalanceDelta delta,
-        BalanceDelta, /* feesAccrued */
-        bytes calldata hookData
-    ) internal virtual override returns (bytes4, BalanceDelta) {
-        address actualOwner = hookData.length == 32 ? abi.decode(hookData, (address)) : address(0);
-        emit AddLiquidityObserved(
-            sender, actualOwner, key.currency0, key.currency1, delta.amount0(), delta.amount1(), params.liquidityDelta
-        );
-
-        return (IHooks.afterAddLiquidity.selector, BalanceDelta.wrap(0));
-    }
-
-    /// @dev
-    /// beforeSwap handles fees immediately only when the fee asset is the specified currency.
-    /// - For exact input, the specified currency is the input.
-    /// - For exact output, the specified currency is the output.
-    ///
-    /// If the configured fee currency is on the specified side, fees are collected and settled here.
-    /// Otherwise, afterSwap handles them using the actual unspecified delta.
+    /// beforeSwap no longer collects fees. The hook fee is always charged on the swap's unspecified
+    /// currency and settled in afterSwap from the realized swap delta, so it can never be pre-charged
+    /// on a requested amount that only partially fills. beforeSwap only sets the LP fee override for
+    /// this swap, which depends on whether the hook fee will land on the input side (exact output) or
+    /// the output side (exact input).
     function _beforeSwap(
         address, /* sender */
-        PoolKey calldata key,
+        PoolKey calldata, /* key */
         IPoolManager.SwapParams calldata params,
         bytes calldata /* hookData */
     ) internal override returns (bytes4, BeforeSwapDelta, uint24) {
-        PoolId poolId = key.toId();
-        Currency feeCurrency = _poolFeeCurrency(poolId, key.currency0, key.currency1);
-        // Add the override flag so core uses this LP fee for this swap only.
-        uint24 lpFeeOverride =
-            _lpFeePipsForSwap(poolId, key.currency0, key.currency1, params.zeroForOne) | LPFeeLibrary.OVERRIDE_FEE_FLAG;
         bool exactInput = params.amountSpecified < 0;
-        Currency specifiedCurrency =
-            params.zeroForOne == exactInput ? key.currency0 : key.currency1;
+        // Add the override flag so core uses this LP fee for this swap only.
+        uint24 lpFeeOverride = _lpFeePipsForSwap(exactInput) | LPFeeLibrary.OVERRIDE_FEE_FLAG;
 
-        if (!(feeCurrency == specifiedCurrency)) {
-            return (IHooks.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, lpFeeOverride);
-        }
-
-        uint256 hookFee =
-            exactInput ? quoteHookFeeFromGrossAmount(uint256(-params.amountSpecified)) : quoteHookFeeFromNetAmount(uint256(params.amountSpecified));
-        if (hookFee == 0) {
-            return (IHooks.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, lpFeeOverride);
-        }
-
-        _takeAndSplit(poolId, key.currency0, key.currency1, hookFee);
-
-        return (IHooks.beforeSwap.selector, toBeforeSwapDelta(hookFee.toInt128(), 0), lpFeeOverride);
+        return (IHooks.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, lpFeeOverride);
     }
 
     /// @dev
-    /// afterSwap handles cases where the configured fee currency is the unspecified currency.
-    /// - For exact input, fees are based on the actual gross output.
-    /// - For exact output, fees are based on the actual net input.
+    /// afterSwap collects the hook fee on the unspecified currency using the realized swap delta.
+    /// - For exact input, the fee is the gross-based share of the actual output.
+    /// - For exact output, the fee is the net-based share of the actual input.
+    /// Because the fee is derived from what actually traded, a partial fill can never overcharge the
+    /// swapper or invert the sign of their output.
     function _afterSwap(
         address, /* sender */
         PoolKey calldata key,
@@ -155,14 +107,8 @@ abstract contract HookInterfaces is BaseHook, Operations {
         bytes calldata /* hookData */
     ) internal override returns (bytes4, int128) {
         PoolId poolId = key.toId();
-        Currency feeCurrency = _poolFeeCurrency(poolId, key.currency0, key.currency1);
         bool exactInput = params.amountSpecified < 0;
-        Currency specifiedCurrency =
-            params.zeroForOne == exactInput ? key.currency0 : key.currency1;
-
-        if (feeCurrency == specifiedCurrency) {
-            return (IHooks.afterSwap.selector, 0);
-        }
+        Currency feeCurrency = _unspecifiedCurrency(key.currency0, key.currency1, params.zeroForOne, exactInput);
 
         uint256 hookFee =
             exactInput ? quoteHookFeeFromGrossAmount(_poolOutputFromDelta(params, delta)) : quoteHookFeeFromNetAmount(_poolInputFromDelta(params, delta));
@@ -170,7 +116,7 @@ abstract contract HookInterfaces is BaseHook, Operations {
             return (IHooks.afterSwap.selector, 0);
         }
 
-        _takeAndSplit(poolId, key.currency0, key.currency1, hookFee);
+        _takeAndSplit(poolId, feeCurrency, hookFee);
 
         return (IHooks.afterSwap.selector, hookFee.toInt128());
     }

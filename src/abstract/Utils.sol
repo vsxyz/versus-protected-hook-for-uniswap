@@ -17,26 +17,19 @@ abstract contract Utils is Errors, Events, Variables {
         return protocolShares + operatorShares;
     }
 
-    function _poolFeeCurrencyConfig(PoolId poolId) internal view returns (Currency feeCurrency, bool isConfigured) {
-        feeCurrency = poolFeeToken[poolId];
-        isConfigured = isPoolFeeCurrencyConfiguredByPool[poolId];
-    }
-
-    function _poolFeeCurrency(PoolId poolId, Currency currency0, Currency currency1) internal view returns (Currency feeCurrency) {
-        bool isConfigured;
-        (feeCurrency, isConfigured) = _poolFeeCurrencyConfig(poolId);
-        if (!isConfigured) revert PoolFeeCurrencyNotConfigured(poolId);
-        if (!(feeCurrency == currency0 || feeCurrency == currency1)) {
-            revert InvalidPoolFeeCurrency(poolId, feeCurrency, currency0, currency1);
-        }
-    }
-
-    function _isFeeCurrencyInput(Currency feeCurrency, Currency currency0, Currency currency1, bool zeroForOne)
+    /// @dev
+    /// The hook fee is always charged on the swap's unspecified currency and settled from the
+    /// realized swap delta in `_afterSwap`:
+    ///   - exact input  -> the unspecified currency is the OUTPUT (fee taken from what is received)
+    ///   - exact output -> the unspecified currency is the INPUT  (fee taken on top of what is paid)
+    /// This helper returns that currency for a given swap.
+    function _unspecifiedCurrency(Currency currency0, Currency currency1, bool zeroForOne, bool exactInput)
         internal
         pure
-        returns (bool)
+        returns (Currency)
     {
-        return feeCurrency == (zeroForOne ? currency0 : currency1);
+        // Specified currency is currency0 when `zeroForOne == exactInput`; the unspecified is the other side.
+        return (zeroForOne == exactInput) ? currency1 : currency0;
     }
 
     /// @dev
@@ -100,21 +93,16 @@ abstract contract Utils is Errors, Events, Variables {
         }
     }
 
-    function _lpFeePipsForSwap(PoolId poolId, Currency currency0, Currency currency1, bool zeroForOne)
-        internal
-        view
-        returns (uint24)
-    {
-        Currency feeCurrency = _poolFeeCurrency(poolId, currency0, currency1);
-
-        // If the fee token is the input asset, the hook fee and LP fee are taken from the same side.
-        // Use adjustedLPFeePips to preserve the LP share ratio against the gross amount.
-        if (_isFeeCurrencyInput(feeCurrency, currency0, currency1, zeroForOne)) {
+    function _lpFeePipsForSwap(bool exactInput) internal view returns (uint24) {
+        // The hook fee is charged on the unspecified currency:
+        //  - exact output -> hook fee lands on the INPUT side, the same side the LP fee is taken from.
+        //    Use adjustedLPFeePips to preserve the LP share ratio against the gross input amount.
+        if (!exactInput) {
             return adjustedLPFeePips();
         }
 
-        // If the fee token is the output asset, the LP fee applies only on the input side.
-        // The hook fee does not reduce the LP fee base, so the simple share ratio is enough.
+        // - exact input -> hook fee lands on the OUTPUT side, so it does not reduce the LP fee base.
+        //   The simple share ratio is enough.
         if (totalFeePips == 0) return 0;
         return uint24(FullMath.mulDiv(uint256(totalFeePips), lpShares, totalShares));
     }

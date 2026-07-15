@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.20;
 
-import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
 
 abstract contract Variables {
@@ -16,14 +15,8 @@ abstract contract Variables {
     uint256 internal lpShares;
     uint256 internal protocolShares;
     uint256 internal operatorShares;
-    mapping(PoolId poolId => Currency feeCurrency) internal poolFeeToken;
-    mapping(PoolId poolId => bool isConfigured) internal isPoolFeeCurrencyConfiguredByPool;
-    mapping(PoolId poolId => bool isRegistered) internal isPoolRegisteredByPool;
+    // The hook fee is always charged on the swap's unspecified currency, so fees can accrue
+    // in either pool currency depending on the swap. Both are keyed by currency id below.
     mapping(PoolId poolId => mapping(uint256 currencyId => uint256 amount)) internal protocolFeesAccruedByPool;
     mapping(PoolId poolId => mapping(uint256 currencyId => uint256 amount)) internal operatorFeesAccruedByPool;
-    struct Pairs {
-        Currency currency0;
-        Currency currency1;
-    }
-    mapping(PoolId poolId => Pairs pairs) internal pairsByPool;
 }
